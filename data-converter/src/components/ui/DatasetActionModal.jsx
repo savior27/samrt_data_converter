@@ -11,7 +11,7 @@ const DatasetActionModal = ({ onAction }) => {
   useEffect(() => {
     const initial = {};
     activeDatasets.forEach(ds => {
-      initial[ds.id] = true; // Select all by default to be helpful, but they can uncheck
+      initial[ds.id] = false; // Do not select by default to enforce isolation
     });
     setLocalSelected(initial);
   }, [activeDatasets.length]);

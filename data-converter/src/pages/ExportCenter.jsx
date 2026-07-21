@@ -14,17 +14,24 @@ const ExportCenter = () => {
 
   const executeExport = (type, dataToExport, colsToExport, fname) => {
     const cleanData = dataToExport.map(r => {
-      const exportObj = { ID: r._auto_id, Date: r.date };
+      const exportObj = { ID: r._auto_id };
       colsToExport.forEach(c => {
-        exportObj[c.name] = r[c.id] || '';
+        // Use unique suffix if user has a column named "ID" to prevent collision with auto columns
+        const isReserved = c.name.toUpperCase() === 'ID';
+        const colKey = isReserved ? `${c.name} (Data)` : c.name;
+        // Ensure valid falsy values like 0 are not stripped
+        exportObj[colKey] = r[c.id] !== undefined && r[c.id] !== null ? r[c.id] : '';
       });
       return exportObj;
     });
 
     const exportCols = [
       { id: 'ID', name: 'ID' },
-      { id: 'Date', name: 'Date' },
-      ...colsToExport.map(c => ({ id: c.name, name: c.name }))
+      ...colsToExport.map(c => {
+        const isReserved = c.name.toUpperCase() === 'ID';
+        const colKey = isReserved ? `${c.name} (Data)` : c.name;
+        return { id: colKey, name: colKey };
+      })
     ];
 
     switch (type) {
@@ -66,20 +73,31 @@ const ExportCenter = () => {
         setsToExport.forEach(ds => {
           const dsRecords = ds.records.map((r, i) => ({ ...r, _auto_id: i + 1 }));
           if (dsRecords.length > 0) {
-            executeExport(type, dsRecords, columns, `${ds.name.replace(/\s+/g, '_')}`);
+            executeExport(type, dsRecords, ds.columns || columns, `${ds.name.replace(/\s+/g, '_')}`);
           }
         });
       } else if (mode === 'latest') {
         const latestDs = activeDatasets[activeDatasets.length - 1];
         if (!latestDs) return;
         const dsRecords = latestDs.records.map((r, i) => ({ ...r, _auto_id: i + 1 }));
-        executeExport(type, dsRecords, columns, `${latestDs.name.replace(/\s+/g, '_')}`);
+        executeExport(type, dsRecords, latestDs.columns || columns, `${latestDs.name.replace(/\s+/g, '_')}`);
       } else {
         // Merge mode strictly on selected ones
         const setsToMerge = activeDatasets.filter(ds => selectedIds.includes(ds.id));
         const mergedRecords = setsToMerge.flatMap(ds => ds.records).map((r, i) => ({ ...r, _auto_id: i + 1 }));
+        
+        const mergedColsMap = new Map();
+        setsToMerge.forEach(ds => {
+           (ds.columns || columns).forEach(c => {
+              if (!mergedColsMap.has(c.id)) {
+                 mergedColsMap.set(c.id, c);
+              }
+           });
+        });
+        const mergedColumns = Array.from(mergedColsMap.values());
+
         if (mergedRecords.length > 0) {
-          executeExport(type, mergedRecords, columns, filename);
+          executeExport(type, mergedRecords, mergedColumns, filename);
         } else {
           toast.error("No data found in selected datasets.");
         }

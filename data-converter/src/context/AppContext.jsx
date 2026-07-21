@@ -70,6 +70,23 @@ export const AppProvider = ({ children }) => {
     });
   };
 
+  const generateDatasetColumns = (records) => {
+    const cols = [];
+    const existingColIds = new Set();
+    records.forEach(record => {
+      const namesMap = record._columnNames || {};
+      Object.keys(record).forEach(key => {
+        if (key.startsWith('_') || key === 'date') return;
+        if (!existingColIds.has(key)) {
+          const displayName = namesMap[key] || (key.charAt(0).toUpperCase() + key.slice(1));
+          cols.push({ id: key, name: displayName });
+          existingColIds.add(key);
+        }
+      });
+    });
+    return cols;
+  };
+
   const cleanRecords = (recordsArray) => {
     return recordsArray.map(r => {
       const cleaned = { ...r };
@@ -107,7 +124,8 @@ export const AppProvider = ({ children }) => {
       status: 'active',
       archivedAt: null,
       archivedBy: null,
-      records: cleanedRecords
+      records: cleanedRecords,
+      columns: generateDatasetColumns(newRecords)
     };
     
     setDatasets(prev => {

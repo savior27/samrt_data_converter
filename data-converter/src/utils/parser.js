@@ -67,20 +67,127 @@ const extractField = (line) => {
   return null;
 };
 
-/**
- * Main parsing function.
- * Splits text into multiple dynamic records.
- */
 export const parseUnstructuredText = (text) => {
   const records = [];
   const lines = text.split('\n').map(line => line.trim());
   
+  if (lines.length === 0) return records;
+
+  // 1. Detect Tabular Data (CSV, TSV, Pipe-separated)
+  const delimiters = [',', '\t', '|'];
+  for (const delimiter of delimiters) {
+    const nonEmptyLines = lines.filter(l => l.length > 0);
+    if (nonEmptyLines.length > 1) {
+      const headerParts = nonEmptyLines[0].split(delimiter);
+      if (headerParts.length > 1) {
+        const secondLineParts = nonEmptyLines[1].split(delimiter);
+        // If columns match, assume it's tabular
+        if (headerParts.length === secondLineParts.length) {
+          const headers = headerParts.map(h => normalizeKey(h.trim()));
+          
+          for (let i = 1; i < nonEmptyLines.length; i++) {
+            const parts = nonEmptyLines[i].split(delimiter);
+            // Allow lines that have at least some columns (handle missing trailing commas)
+            if (parts.length > 0 && parts.length <= headers.length) {
+              const record = {};
+              record._columnNames = {};
+              headers.forEach((header, index) => {
+                const columnId = header.toLowerCase().replace(/[^a-z0-9]/g, '');
+                let val = parts[index] !== undefined ? parts[index].trim() : '';
+                // Handle numbers correctly but keep strings intact
+                record[columnId] = isNaN(Number(val)) || val === '' ? val : Number(val);
+                record._columnNames[columnId] = header;
+              });
+              records.push(record);
+            }
+          }
+          return records;
+        }
+      }
+    }
+  }
+
+  // 1.5 Detect Flattened Table
+  const nonEmptyLines = lines.filter(l => l.length > 0);
+  if (nonEmptyLines.length > 10) {
+    let extractMatchCount = 0;
+    for (const line of nonEmptyLines) {
+      if (extractField(line)) extractMatchCount++;
+    }
+
+    if (extractMatchCount / nonEmptyLines.length < 0.5) {
+      let bestC = 0;
+      let maxConsistency = 0;
+      
+      for (let c = 2; c <= Math.min(30, nonEmptyLines.length / 2); c++) {
+        let consistency = 0;
+        const fullRows = Math.floor(nonEmptyLines.length / c) - 1; // excluding header
+        if (fullRows < 1) continue;
+        
+        for (let col = 0; col < c; col++) {
+          let numberCount = 0;
+          let stringCount = 0;
+          for (let row = 1; row <= fullRows; row++) {
+            const val = nonEmptyLines[row * c + col];
+            const cleanVal = val.replace(/[%$,]/g, '').trim();
+            if (!isNaN(Number(cleanVal)) && cleanVal !== '') {
+              numberCount++;
+            } else {
+              stringCount++;
+            }
+          }
+          consistency += Math.max(numberCount, stringCount);
+        }
+        if (consistency > maxConsistency) {
+          maxConsistency = consistency;
+          bestC = c;
+        }
+      }
+      
+      const totalDataCells = bestC * (Math.floor(nonEmptyLines.length / bestC) - 1);
+      if (bestC > 1 && (maxConsistency / totalDataCells > 0.8)) {
+        const headers = nonEmptyLines.slice(0, bestC).map(h => normalizeKey(h.trim()));
+        const numRows = Math.floor(nonEmptyLines.length / bestC);
+        for (let i = 1; i < numRows; i++) {
+          const record = {};
+          record._columnNames = {};
+          for (let j = 0; j < bestC; j++) {
+            const val = nonEmptyLines[i * bestC + j] ? nonEmptyLines[i * bestC + j].trim() : '';
+            const columnId = headers[j].toLowerCase().replace(/[^a-z0-9]/g, '');
+            const cleanVal = val.replace(/,/g, '');
+            const isNum = !isNaN(Number(cleanVal)) && cleanVal !== '' && !val.includes('%');
+            record[columnId] = isNum ? Number(cleanVal) : val;
+            record._columnNames[columnId] = headers[j];
+          }
+          records.push(record);
+        }
+        
+        // Add trailing cells as the last record if there's any
+        if (nonEmptyLines.length % bestC !== 0) {
+          const record = {};
+          record._columnNames = {};
+          for (let j = 0; j < bestC; j++) {
+            const val = nonEmptyLines[numRows * bestC + j] ? nonEmptyLines[numRows * bestC + j].trim() : '';
+            const columnId = headers[j].toLowerCase().replace(/[^a-z0-9]/g, '');
+            const cleanVal = val.replace(/,/g, '');
+            const isNum = !isNaN(Number(cleanVal)) && cleanVal !== '' && !val.includes('%');
+            record[columnId] = isNum ? Number(cleanVal) : val;
+            record._columnNames[columnId] = headers[j];
+          }
+          records.push(record);
+        }
+        
+        return records;
+      }
+    }
+  }
+
+  // 2. Existing key-value pair parsing
   let currentRecord = {};
   
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     
-    // Blank lines might indicate a new record if we already have data
     if (line === '') {
       if (Object.keys(currentRecord).length > 0) {
         records.push({ ...currentRecord });
@@ -91,26 +198,22 @@ export const parseUnstructuredText = (text) => {
 
     const field = extractField(line);
     if (field) {
-      // Create a unique internal ID for the column mapping
       const columnId = field.key.toLowerCase().replace(/[^a-z0-9]/g, '');
       
-      // If the current record already has this field, assume it's a new record block
       if (currentRecord[columnId]) {
         records.push({ ...currentRecord });
         currentRecord = {};
       }
       
-      currentRecord[columnId] = field.value;
-      // We also store the original display name of the key as a hidden property
-      // to help Context know what the column should be named.
+      let val = field.value;
+      currentRecord[columnId] = isNaN(Number(val)) || val === '' ? val : Number(val);
+      
       if (!currentRecord._columnNames) currentRecord._columnNames = {};
       currentRecord._columnNames[columnId] = field.key;
     }
   }
 
-  // Push the final record if it contains data
   if (Object.keys(currentRecord).length > 0) {
-    // Delete the temporary _columnNames if it's empty (just a safety check)
     if (Object.keys(currentRecord).length === 1 && currentRecord._columnNames) {
        // do nothing
     } else {

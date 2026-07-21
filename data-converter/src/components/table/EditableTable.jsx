@@ -3,7 +3,7 @@ import { Trash2, Edit2, Check, X, Plus } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 
 const EditableTable = ({ resolvedRecords }) => {
-  const { columns, updateRecord, deleteRecord, addColumn, renameColumn } = useAppContext();
+  const { columns, datasets, updateRecord, deleteRecord, addColumn, renameColumn } = useAppContext();
   const [editingCell, setEditingCell] = useState(null);
   const [editValue, setEditValue] = useState('');
   const [editingCol, setEditingCol] = useState(null);
@@ -12,12 +12,32 @@ const EditableTable = ({ resolvedRecords }) => {
   const [showAddCol, setShowAddCol] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Dynamically inject ID and Date as the first two columns
-  const displayColumns = [
-    { id: '_auto_id', name: 'ID' },
-    { id: 'date', name: 'Date' },
-    ...columns
-  ];
+  const displayColumns = React.useMemo(() => {
+    const usedColIds = new Set();
+    resolvedRecords.forEach(r => {
+      Object.keys(r).forEach(k => {
+        if (r[k] !== undefined && r[k] !== null && r[k] !== '') {
+          usedColIds.add(k);
+        }
+      });
+    });
+
+    const globallyUsedColIds = new Set();
+    datasets.forEach(ds => {
+      ds.records.forEach(r => {
+        Object.keys(r).forEach(k => {
+          if (r[k] !== undefined && r[k] !== null && r[k] !== '') {
+            globallyUsedColIds.add(k);
+          }
+        });
+      });
+    });
+
+    return [
+      { id: '_auto_id', name: 'ID' },
+      ...columns.filter(c => usedColIds.has(c.id) || !globallyUsedColIds.has(c.id))
+    ];
+  }, [resolvedRecords, datasets, columns]);
 
   const handleEditClick = (datasetId, id, colId, value) => {
     if (colId === '_auto_id' || colId === 'date') return; // Cannot edit auto ID or Dataset Date
@@ -162,7 +182,11 @@ const EditableTable = ({ resolvedRecords }) => {
                             className={`min-h-[1.5rem] ${col.id !== '_auto_id' && col.id !== 'date' ? 'cursor-pointer border-b border-transparent hover:border-gray-300 dark:hover:border-gray-600' : ''}`}
                             onClick={() => handleEditClick(record._datasetId, record._id, col.id, record[col.id])}
                           >
-                            {record[col.id] || <span className="text-gray-300 dark:text-gray-600 italic">empty</span>}
+                            {record[col.id] !== undefined && record[col.id] !== null && record[col.id] !== '' ? (
+                              typeof record[col.id] === 'object' ? JSON.stringify(record[col.id]) : String(record[col.id])
+                            ) : (
+                              <span className="text-gray-300 dark:text-gray-600 italic">empty</span>
+                            )}
                           </div>
                         )}
                       </td>
